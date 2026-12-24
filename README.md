@@ -1,4 +1,4 @@
-# Groupo 0.1 — Desktop Master
+# Groupo 0.2 — Desktop Master & Four-slider sensor
 
 First milestone: discover and control real Govee LAN bulbs, expose the same responsive browser UI to desktop and phone, and use the desktop as the temporary Master.
 
@@ -10,7 +10,7 @@ First milestone: discover and control real Govee LAN bulbs, expose the same resp
    ```powershell
    py -3 groupo.py
    ```
-   If Windows asks about firewall access, allow **Private networks only**. Open http://localhost:8080.
+   If Windows asks about firewall access, allow **Private networks only**. Open http://localhost:8081.
 4. Select Lights. Within a few seconds, bulbs should appear. Use Scan for lights if necessary. Select an individual bulb or All bulbs, then change on/off, brightness, or colour.
 5. On the phone, open the second URL printed by the terminal; it must be on the same home network. Ctrl+C stops the desktop Master.
 
@@ -18,7 +18,7 @@ Python 3.10+ is required. No packages, cloud service, accounts or API keys neede
 
 ## Test without bulbs
 `py -3 groupo.py --simulate` (eight virtual bulbs, no LAN traffic).
-Use `--port 8081` if 8080 is occupied. If discovery chooses the wrong network adapter, use `--interface 192.168.x.x` with the **PC's actual LAN IPv4 address**. The app uses multicast scan UDP 4001, replies UDP 4002 and direct commands UDP 4003; see https://app-h5.govee.com/user-manual/wlan-guide.
+The default port is now 8081, since your desktop already has a service on 8080. Use `--port 8082` if necessary. If discovery chooses the wrong network adapter, use `--interface 192.168.x.x` with the **PC's actual LAN IPv4 address**. The app uses multicast scan UDP 4001, replies UDP 4002 and direct commands UDP 4003; see https://app-h5.govee.com/user-manual/wlan-guide.
 
 ## Scope
 
@@ -26,7 +26,16 @@ Use `--port 8081` if 8080 is occupied. If discovery chooses the wrong network ad
 - Two-by-two button squares in reusable panels. Lights appear in groups of four; control and chase panels are also square.
 - Brightness, colour, on/off and adjustable rainbow chase.
 - Govee device discovery keyed by device ID. Displayed state is optimistic until the next Govee status response; UDP commands are not guaranteed delivery.
-- No ESP32 firmware yet. Master / other controller / gyro / four-slider board roles and all non-light drivers are future work. No relays in the Christmas demo.
+- No ESP32 firmware yet. Browser-based Master interface, other controller and four-slider sensor roles work; gyro is reserved. Non-light hardware drivers are future work. No relays in the Christmas demo.
 - This first build uses Python as a convenient desktop bridge; it is not a claim that an ESP32 can execute a browser app or this desktop Python program. Preserve the shared world control API when implementing ESP32 firmware, and render equivalent native display controls on the ESP32.
-- Use only on your trusted private LAN. No login or encrypted transport; do not expose port 8080 or forward it to the Internet.
+- Use only on your trusted private LAN. No login or encrypted transport; do not expose port 8081 or forward it to the Internet.
 - Rainbow chase sends repeated colour commands. Start at lower speeds. Stop manually if network latency or bulb response causes lag.
+
+## Four-slider sensor demo
+1. Start the desktop Master and verify Lights.
+2. Open the printed LAN URL on a phone. In Settings, choose **Four-slider sensor**. The phone becomes a network sensor publishing four independent values, 0–100.
+3. On the desktop, open **Inputs**. You can see all four values and assign any slider to All lights brightness or Rainbow chase speed. Assignments default to Unassigned.
+4. Start the rainbow chase in Lights, then move its assigned speed slider on the phone. Moving the slider updates the shared World; it doesn't itself start the chase.
+5. Choose Other controller in Settings to use the phone as a normal controller again.
+
+Each browser gets a persistent node ID and client role. Actual authority remains with the desktop server. Node values and assignments are in RAM for this prototype and are lost when the server stops. A gyro role is reserved but does not publish motion data yet. ESP32 deployment is not implemented.

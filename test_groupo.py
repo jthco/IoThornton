@@ -30,6 +30,30 @@ class Integration(unittest.TestCase):
         self.assertTrue(result['chase'])
         result=self.action({'kind':'on','id':'all','value':False})
         self.assertFalse(result['chase'])
+    def test_slider_world(self):
+        node='phone-sliders'
+        result=self.action({'kind':'register','node':node,'role':'sliders'})
+        self.assertEqual(result['nodes'][0]['values'],[0,0,0,0])
+        self.action({'kind':'register','node':'desktop-controller','role':'master'})
+        result=self.action({'kind':'slider','node':node,'channel':0,'value':65})
+        self.assertEqual(result['nodes'][0]['values'],[65,0,0,0])
+        self.assertEqual(result['devices'][0]['brightness'],60)
+        self.action({'kind':'binding','node':node,'channel':0,'value':'brightness'})
+        result=self.action({'kind':'slider','node':node,'channel':0,'value':45})
+        self.assertTrue(all(d['brightness']==45 for d in result['devices']))
+        self.action({'kind':'binding','node':node,'channel':1,'value':'speed'})
+        result=self.action({'kind':'slider','node':node,'channel':1,'value':80})
+        self.assertEqual(result['speed'],80)
+        self.assertFalse(result['chase'])
+        with urllib.request.urlopen(self.url+'/api/world') as r:
+            other_client=json.load(r)
+        self.assertEqual(other_client['nodes'][0]['values'],[45,80,0,0])
+        self.assertEqual(other_client['speed'],80)
+        result=self.action({'kind':'register','node':node,'role':'sliders'})
+        self.assertEqual(result['nodes'][0]['bindings'],['brightness','speed',None,None])
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            self.action({'kind':'slider','node':node,'channel':4,'value':99})
+        self.assertEqual(e.exception.code,400)
     def test_invalid_actions(self):
         with self.assertRaises(urllib.error.HTTPError) as e:self.action({'kind':'brightness','id':'all','value':200})
         self.assertEqual(e.exception.code,400)

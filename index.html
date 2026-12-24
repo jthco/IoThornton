@@ -8,7 +8,7 @@
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px system-ui,sans-serif}
 header{position:sticky;top:0;background:var(--bg);padding:10px 16px;display:flex;align-items:center;gap:12px;z-index:2;border-bottom:1px solid var(--line)}
 header h1{font-size:23px;margin:0;flex:1;letter-spacing:-.7px}header button{width:auto;min-height:36px}
-button,input{font:inherit}button{border:1px solid var(--line);background:var(--button);color:var(--text);border-radius:9px;padding:9px;min-height:44px;cursor:pointer;touch-action:manipulation}
+button,input,select{font:inherit}select{max-width:100%;padding:10px;border-radius:8px;border:1px solid var(--line);background:var(--button);color:var(--text)}button{border:1px solid var(--line);background:var(--button);color:var(--text);border-radius:9px;padding:9px;min-height:44px;cursor:pointer;touch-action:manipulation}
 button:focus-visible,input:focus-visible{outline:3px solid var(--accent)}button[aria-pressed=true]{border-color:var(--accent);background:#315943}
 main{max-width:1250px;margin:auto;padding:16px}
 .panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:10px}
@@ -17,7 +17,7 @@ main{max-width:1250px;margin:auto;padding:16px}
 .tile{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;line-height:1.1;min-width:0}
 .icon{font-size:28px}.tile small,.muted{font-size:12px;color:var(--muted)}.lamp{width:30px;height:30px;background:#475650;border-radius:50%;display:block;border:1px solid #6e8276}.lamp.on{background:var(--lamp);box-shadow:0 0 14px var(--lamp)}
 .controls{display:grid;gap:10px}.row{display:flex;gap:8px;align-items:center}.row>*{flex:1}.row input[type=color]{max-width:48px;min-height:36px;background:transparent;border:0;padding:0}input[type=range]{width:100%;accent-color:var(--accent)}label{display:block;font-size:13px}#status{padding:9px 16px;font-size:12px;color:var(--muted)}#error{color:#ffb0a4;padding:0 16px}#back[hidden]{display:none}.notice{border:1px solid var(--line);padding:16px;border-radius:9px;color:var(--muted);max-width:480px;margin:0 auto 12px;line-height:1.45}
-@media(max-width:480px){main{padding:10px}.panels{grid-template-columns:1fr;max-width:280px;margin:auto}.panel{width:100%}}@media(orientation:landscape) and (max-height:450px){header{padding:5px 10px}header h1{font-size:17px}.panels{grid-template-columns:repeat(auto-fit,minmax(130px,1fr));max-width:none}.panel{padding:6px;gap:4px}.tile{gap:3px;font-size:12px;padding:4px}.icon{font-size:20px}.tile small{font-size:10px}}
+.slider-panel{grid-template-rows:1fr;grid-template-columns:1fr 1fr}.slider-cell{display:flex;flex-direction:column;align-items:center;min-height:0;gap:6px;padding:6px}.slider-cell input[type=range]{writing-mode:vertical-lr;direction:rtl;flex:1;width:45px;min-height:0;touch-action:none}.slider-value{font-variant-numeric:tabular-nums;font-size:24px;font-weight:650}.input-node{border:1px solid var(--line);background:var(--panel);padding:12px;border-radius:12px;display:grid;gap:8px;max-width:560px;margin:0 auto 10px}.binding-row{display:grid;grid-template-columns:minmax(75px,1fr) 1fr;align-items:center;gap:6px}.binding-row select{width:100%;font-size:13px}.input-node h3{margin:0;font-size:17px}.role-row{display:grid;gap:8px;margin:10px 0}@media(max-width:480px){main{padding:10px}.panels{grid-template-columns:1fr;max-width:280px;margin:auto}.panel{width:100%}}@media(orientation:landscape) and (max-height:450px){header{padding:5px 10px}header h1{font-size:17px}.panels{grid-template-columns:repeat(auto-fit,minmax(130px,1fr));max-width:none}.panel{padding:6px;gap:4px}.tile{gap:3px;font-size:12px;padding:4px}.icon{font-size:20px}.tile small{font-size:10px}}
 </style>
 </head>
 <body>
@@ -27,7 +27,13 @@ main{max-width:1250px;margin:auto;padding:16px}
 'use strict';
 const token='__GROUPOTOKEN__', app=document.querySelector('#app'), back=document.querySelector('#back'), title=document.querySelector('#title'), status=document.querySelector('#status'), error=document.querySelector('#error');
 const categories=[['Lights','💡'],['Servos','⚙'],['Relays','⇄'],['Sensors','🌡'],['Outputs','⚡'],['Inputs','🎚'],['IR','▣'],['Sound','♪']];
-let world={devices:[],simulation:false,chase:false,speed:35},page='Home',selected='all',lastSignature='',busy=false,dragging=false;
+const nodeId=localStorage.getItem('groupo-node')||('browser-'+Array.from(crypto.getRandomValues(new Uint32Array(3)),x=>x.toString(36)).join('-'));
+localStorage.setItem('groupo-node',nodeId);
+let role=localStorage.getItem('groupo-role')||((location.hostname==='localhost'||location.hostname==='127.0.0.1')?'master':'controller');
+let world={devices:[],nodes:[],simulation:false,chase:false,speed:35},page='Home',selected='all',lastSignature='',busy=false,dragging=false;
+const pendingSliders=new Map();
+const roles=[['master','Master interface'],['controller','Other controller'],['gyro','Gyro sensor (reserved)'],['sliders','Four-slider sensor']];
+const myNode=()=>world.nodes?.find(n=>n.id===nodeId);
 const el=(tag,txt,cls)=>{const n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;if(cls)n.className=cls;return n;};
 function button(text,fn,cls){const b=el('button',text,cls);b.onclick=fn;return b}
 function panel(){const p=el('section',undefined,'panel');return p}
@@ -37,17 +43,33 @@ async function send(body){
   try{const r=await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json','X-Groupo-Token':token},body:JSON.stringify(body)});const data=await r.json();if(!r.ok)throw Error(data.error);world=data;render(false)}
   catch(e){error.textContent=e.message}finally{busy=false}
 }
-function navigate(name){page=name;selected='all';lastSignature='';render(true)}
+function navigate(name){page=name;selected='all';lastSignature='';dragging=false;render(true)}
+async function register(){await send({kind:'register',node:nodeId,role})}
+async function changeRole(next){role=next;localStorage.setItem('groupo-role',role);pendingSliders.clear();await register();navigate('Home')}
 back.onclick=()=>navigate('Home');document.querySelector('#setup').onclick=()=>navigate('Settings');
-function signature(){return JSON.stringify([page,selected,world.devices.map(d=>[d.id,d.on,d.online,d.brightness,d.color]),world.chase,world.speed,world.simulation])}
+function signature(){return JSON.stringify([page,selected,world.devices.map(d=>[d.id,d.on,d.online,d.brightness,d.color]),world.chase,world.speed,world.simulation,role,world.nodes?.map(n=>[n.id,n.number,n.role,n.values,n.bindings,n.online])])}
 function render(force){
  status.textContent=(world.simulation?'Simulation · ':'Groupo World · ')+world.devices.filter(d=>d.online).length+' bulbs online · Desktop Master';
  if(world.error)error.textContent=world.error;
- if(page==='Lights'&&!force&&dragging)return;
+ if(!force&&(dragging||pendingSliders.size))return;
  const sig=signature();if(!force&&sig===lastSignature)return;lastSignature=sig;
- title.textContent=page==='Home'?'Groupo':page;back.hidden=page==='Home';app.replaceChildren();
+ title.textContent=page==='Home'?(role==='sliders'?'Four sliders':role==='gyro'?'Gyro sensor':'Groupo'):page;back.hidden=page==='Home';app.replaceChildren();
  const grid=el('div',undefined,'panels');app.append(grid);
- if(page==='Home'){
+ if(page==='Home'&&role==='sliders'){
+   const own=myNode(),values=own?.values||[0,0,0,0];
+   for(let base=0;base<4;base+=2){const p=panel();p.classList.add('slider-panel');
+     for(let i=base;i<base+2;i++){
+       const field=el('label',undefined,'slider-cell'),label=el('span','Slider '+(i+1)),value=el('strong',String(values[i]),'slider-value'),r=el('input');
+       r.type='range';r.min='0';r.max='100';r.value=values[i];r.setAttribute('aria-label','Slider '+(i+1));
+       r.onpointerdown=()=>dragging=true;r.onpointerup=()=>dragging=false;r.onpointercancel=()=>dragging=false;
+       r.oninput=()=>{dragging=true;value.textContent=r.value;pendingSliders.set(i,+r.value)};
+       r.onchange=()=>{dragging=false;pendingSliders.set(i,+r.value)};r.onblur=()=>dragging=false;
+       field.append(label,value,r);p.append(field)
+     }grid.append(p)
+   }
+ }else if(page==='Home'&&role==='gyro'){
+   app.prepend(el('div','Gyro sensor role reserved. A physical IMU or phone motion source is not connected in this release.','notice'));
+ }else if(page==='Home'){
    for(let i=0;i<categories.length;i+=4){const p=panel();for(const [name,icon] of categories.slice(i,i+4)){const b=button('',()=>navigate(name),'tile');b.append(el('span',icon,'icon'),el('span',name));if(name==='Lights')b.append(el('small',world.devices.length+' discovered'));p.append(b)}grid.append(p)}
  }else if(page==='Lights'){
    if(!world.devices.length){const box=el('div',undefined,'notice');box.append(el('p','No bulbs discovered yet. Confirm LAN Control is enabled in the Govee app and the desktop is on the same LAN.'),button('Scan',()=>action('scan')));app.prepend(box)}
@@ -63,13 +85,27 @@ function render(force){
    const colorRow=el('div',undefined,'row'),color=el('input');color.type='color';color.value=d?.color||'#ffc080';color.setAttribute('aria-label','Colour');color.onfocus=()=>dragging=true;color.onchange=()=>{dragging=false;action('color',color.value,selected)};color.onblur=()=>dragging=false;colorRow.append(el('span','Colour'),color);controls.append(colorRow);
    const p2=panel(),c2=el('div',undefined,'controls');p2.append(c2);grid.append(p2);c2.append(el('strong','Rainbow chase'),button(world.chase?'Stop':'Start',()=>action('chase',!world.chase)),slider('Speed',world.speed,0,100,v=>action('speed',v)),button('Scan for lights',()=>action('scan')));
  }else if(page==='Settings'){
-   const p=el('div',undefined,'notice');p.append(el('strong','Role: Desktop Master'),el('p','This first release coordinates the LAN lights from your desktop. ESP32 roles and other peripherals are reserved for the firmware stage.'),button('Discover lights',()=>action('scan')));app.prepend(p)
+   const p=el('div',undefined,'input-node'),select=el('select');select.setAttribute('aria-label','Act as');for(const [key,caption] of roles){const opt=el('option',caption);opt.value=key;select.append(opt)}select.value=role;select.onchange=()=>changeRole(select.value);
+   const r=el('label','Act as','role-row');r.append(select);p.append(r,el('p','The desktop server remains the World Master. This browser can use a controller or sensor interface.'),button('Discover lights',()=>action('scan')));app.prepend(p);
+ }else if(page==='Inputs'){
+   const nodes=(world.nodes||[]).filter(n=>n.role==='sliders');
+   if(!nodes.length)app.prepend(el('div','No slider sensors. Open Groupo on a phone and choose Four-slider sensor in Settings.','notice'));
+   for(const n of nodes){
+     const card=el('section',undefined,'input-node');card.append(el('h3','Slider sensor '+n.number),el('small',n.online?'Online':'Offline','muted'));
+     for(let i=0;i<4;i++){
+       const row=el('div',undefined,'binding-row'),name=el('span','Slider '+(i+1)+' · '+n.values[i]),select=el('select');select.setAttribute('aria-label','Slider '+(i+1)+' assignment');
+       for(const [key,caption] of [['','Unassigned'],['brightness','All lights brightness'],['speed','Rainbow chase speed']]){const opt=el('option',caption);opt.value=key;select.append(opt)}
+       select.value=n.bindings[i]||'';select.onfocus=()=>dragging=true;select.onblur=()=>dragging=false;select.onchange=()=>{dragging=false;send({kind:'binding',node:n.id,channel:i,value:select.value||null})};row.append(name,select);card.append(row)
+     }app.prepend(card)
+   }
  }else{
    const p=el('div',undefined,'notice');p.append(el('strong',page),el('p','Hardware interface reserved. No connected devices or simulated commands on this page.'));app.prepend(p)
  }
 }
 async function refresh(){if(!busy)try{const r=await fetch('/api/world',{cache:'no-store'});if(!r.ok)throw Error('Cannot reach Groupo Master');world=await r.json();render(false)}catch(e){status.textContent='Groupo Master disconnected';error.textContent=e.message}}
-render(true);refresh();setInterval(refresh,700);
+render(true);register();refresh();setInterval(refresh,500);
+setInterval(()=>{if(!busy)register()},12000);
+setInterval(()=>{if(busy||!pendingSliders.size)return;const [channel,value]=pendingSliders.entries().next().value;pendingSliders.delete(channel);send({kind:'slider',node:nodeId,channel,value})},100);
 </script>
 </body>
 </html>

@@ -1,10 +1,11 @@
-"""Groupo 0.1: temporary desktop master for Govee LAN bulbs."""
+"""Groupo 0.2: desktop Master, Govee bulbs and network slider sensors."""
 import argparse
 import colorsys
 import http.server
 import ipaddress
 import json
 import secrets
+import re
 import socket
 import threading
 import time
@@ -30,6 +31,7 @@ class World:
     def __init__(self, interface=None, simulate=False):
         self.lock = threading.RLock()
         self.devices = {}
+        self.nodes = {}
         self.interface = interface
         self.simulate = simulate
         self.running = True
@@ -107,12 +109,41 @@ class World:
 
     def snapshot(self):
         with self.lock:
-            return {"version":"0.1","role":"master","simulation":self.simulate,"chase":self.chase,"speed":self.speed,"error":self.error,
-                    "devices":[dict(d,online=self.simulate or time.time()-d["seen"]<90) for d in sorted(self.devices.values(),key=lambda x:x["number"])]}
+            return {"version":"0.2","role":"master","simulation":self.simulate,"chase":self.chase,"speed":self.speed,"error":self.error,
+                    "devices":[dict(d,online=self.simulate or time.time()-d["seen"]<90) for d in sorted(self.devices.values(),key=lambda x:x["number"])],
+                    "nodes":[dict(n,values=list(n["values"]),bindings=list(n["bindings"]),online=time.time()-n["seen"]<35) for n in self.nodes.values()]}
 
     def action(self,action):
         kind=action.get("kind")
         with self.lock:
+            if kind=="register":
+                ident=action.get("node")
+                role=action.get("role")
+                if not isinstance(ident,str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}",ident):raise ValueError("Invalid node ID")
+                if role not in ("master","controller","sliders","gyro"):raise ValueError("Invalid role")
+                if ident not in self.nodes:
+                    self.nodes[ident]={"id":ident,"number":len(self.nodes)+1,"role":role,"values":[0,0,0,0],"bindings":[None,None,None,None],"seen":time.time()}
+                self.nodes[ident].update(role=role,seen=time.time())
+                return
+            if kind in ("slider","binding"):
+                ident=action.get("node")
+                channel=action.get("channel")
+                if type(channel) is not int or not 0<=channel<4:raise ValueError("Invalid slider channel")
+                n=self.nodes.get(ident) if isinstance(ident,str) else None
+                if not n or n["role"]!="sliders":raise ValueError("Unknown slider node")
+                value=action.get("value")
+                if kind=="binding":
+                    if value not in (None,"brightness","speed"):raise ValueError("Invalid binding")
+                    n["bindings"][channel]=value
+                else:
+                    if type(value) is not int or not 0<=value<=100:raise ValueError("Slider values must be 0–100")
+                    n["values"][channel]=value
+                    n["seen"]=time.time()
+                    binding=n["bindings"][channel]
+                    if binding=="brightness":
+                        for d in self.devices.values():self.apply(d,"brightness",max(1,value))
+                    elif binding=="speed":self.speed=value
+                return
             if kind=="scan":
                 self.scan();return
             if kind=="speed":
@@ -209,7 +240,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--simulate",action="store_true",help="Use eight virtual bulbs; no LAN discovery or control")
     parser.add_argument("--bind",default="0.0.0.0",help="HTTP bind address; use 127.0.0.1 for desktop only")
-    parser.add_argument("--port",type=int,default=8080)
+    parser.add_argument("--port",type=int,default=8081)
     parser.add_argument("--interface",help="Optional IPv4 address of the LAN adapter")
     args=parser.parse_args()
     if args.interface:ipaddress.IPv4Address(args.interface)
@@ -218,7 +249,7 @@ def main():
     try:
         server=http.server.ThreadingHTTPServer((args.bind,args.port),Handler)
         server.world=world
-        print(f"Groupo 0.1 — {'SIMULATION' if args.simulate else 'LAN CONTROL'}",flush=True)
+        print(f"Groupo 0.2 — {'SIMULATION' if args.simulate else 'LAN CONTROL'}",flush=True)
         print(f"Desktop: http://localhost:{args.port}",flush=True)
         if args.bind!="127.0.0.1":print(f"Phone: http://{args.interface or lan_ip()}:{args.port} (trusted LAN only)",flush=True)
         print("Ctrl+C to stop.",flush=True)
