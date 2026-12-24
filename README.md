@@ -1,4 +1,4 @@
-# Groupo 0.3 — Desktop Master, sliders & gyro inputs
+# Groupo 0.4 — Desktop Master, sliders & gyro inputs
 
 First milestone: discover and control real Govee LAN bulbs, expose the same responsive browser UI to desktop and phone, and use the desktop as the temporary Master.
 
@@ -57,3 +57,8 @@ Publish main branch / (root) in repository Settings > Pages. The root index.html
 - A cross-origin connection requires browser Local Network Access support. Current Chrome supports HTTP private-IP access from HTTPS with a permission grant; other browsers may block it. If it fails, open the normal local HTTP URL and use manual angles.
 - The Master accepts cross-origin API access only from https://jthco.github.io, only when `--allow-pages` is explicitly supplied, and only with the per-run token. Keep this token private. Direct LAN HTTP remains unencrypted and intended only for trusted networks. Never port-forward the Master. The token stays in the hosted page's memory, not in the URL or permanent browser storage.
 - The GitHub origin is shared by projects under jthco.github.io; trust the hosted code and never share the token. No cloud relay or cloud bulb control is used.
+
+## Versions and discovery
+The header shows the UI version, and the status line shows both the UI and Master versions. They can differ temporarily when GitHub Pages updates before the local Master. Settings also reports whether Pages access is enabled (with v0.4 Master or later). The v0.4 UI remains compatible with v0.3 Master.
+
+Any controller can request discovery through Lights > Scan for lights or Settings > Discover lights. The desktop remains the Master; there is no need to change roles. The Master rescans every 30 seconds.

@@ -7,7 +7,7 @@
 :root{color-scheme:dark;--bg:#141b1a;--panel:#222e2b;--button:#30423c;--line:#52685e;--text:#ecf6f0;--muted:#aebfb5;--accent:#84e0ac}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px system-ui,sans-serif}
 header{position:sticky;top:0;background:var(--bg);padding:10px 16px;display:flex;align-items:center;gap:12px;z-index:2;border-bottom:1px solid var(--line)}
-header h1{font-size:23px;margin:0;flex:1;letter-spacing:-.7px}header button{width:auto;min-height:36px}
+header .version{font-size:12px;font-variant-numeric:tabular-nums;color:var(--muted);white-space:nowrap}header h1{font-size:23px;margin:0;flex:1;letter-spacing:-.7px}header button{width:auto;min-height:36px}
 button,input,select{font:inherit}select{max-width:100%;padding:10px;border-radius:8px;border:1px solid var(--line);background:var(--button);color:var(--text)}button{border:1px solid var(--line);background:var(--button);color:var(--text);border-radius:9px;padding:9px;min-height:44px;cursor:pointer;touch-action:manipulation}
 button:focus-visible,input:focus-visible{outline:3px solid var(--accent)}button[aria-pressed=true]{border-color:var(--accent);background:#315943}
 main{max-width:1250px;margin:auto;padding:16px}
@@ -21,10 +21,12 @@ main{max-width:1250px;margin:auto;padding:16px}
 </style>
 </head>
 <body>
-<header><button id="back" hidden>‹ Home</button><h1 id="title">Groupo</h1><button id="setup" aria-label="Settings">⚙</button></header>
+<header><button id="back" hidden>‹ Home</button><h1 id="title">Groupo</h1><span class="version" id="ui-version"></span><button id="setup" aria-label="Settings">⚙</button></header>
 <div id="status" role="status">Connecting…</div><div id="error" role="alert"></div><main id="app"></main>
 <script>
 'use strict';
+const CLIENT_VERSION='0.4';
+document.querySelector('#ui-version').textContent='UI v'+CLIENT_VERSION;
 const inlineToken='__GROUPOTOKEN__', hosted=inlineToken===['__GROUPO','TOKEN__'].join(''), app=document.querySelector('#app'), back=document.querySelector('#back'), title=document.querySelector('#title'), status=document.querySelector('#status'), error=document.querySelector('#error');
 const categories=[['Lights','💡'],['Servos','⚙'],['Relays','⇄'],['Sensors','🌡'],['Outputs','⚡'],['Inputs','🎚'],['IR','▣'],['Sound','♪']];
 const nodeId=localStorage.getItem('groupo-node')||('browser-'+Array.from(crypto.getRandomValues(new Uint32Array(3)),x=>x.toString(36)).join('-'));
@@ -33,8 +35,8 @@ let role=localStorage.getItem('groupo-role')||((location.hostname==='localhost'|
 let world={devices:[],nodes:[],simulation:false,chase:false,speed:35},page='Home',selected='all',lastSignature='',busy=false,dragging=false;
 const pendingSliders=new Map();
 const angleSpecs=[['Alpha',0,360],['Beta',-180,180],['Gamma',-90,90]];
-let masterURL='',pairToken=hosted?'':inlineToken,pendingGyro=null,gyroDraft=[0,0,0],motionActive=false;
-const connected=()=>!hosted||!!masterURL;
+let masterURL='',pairToken=hosted?'':inlineToken,pendingGyro=null,gyroDraft=[0,0,0],motionActive=false,connecting=false,draftAddress='',draftToken='';
+const connected=()=>!hosted||!!masterURL&&!connecting;
 const roles=[['master','Master interface'],['controller','Other controller'],['gyro','Gyro sensor'],['sliders','Four-slider sensor']];
 const myNode=()=>world.nodes?.find(n=>n.id===nodeId);
 const el=(tag,txt,cls)=>{const n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;if(cls)n.className=cls;return n;};
@@ -59,8 +61,9 @@ function validMaster(raw){
  return u.origin
 }
 async function connectMaster(address,code){
- try{masterURL=validMaster(address);pairToken=code.trim();if(!pairToken)throw Error('Enter the pairing token printed by the Master');world=await api('/api/world');if(!await send({kind:'register',node:nodeId,role}))throw Error('Pairing failed');error.textContent='';navigate('Home')}
- catch(e){masterURL='';pairToken='';error.textContent='Cannot connect: '+e.message;render(true)}
+ if(connecting)return;connecting=true;draftAddress=address;draftToken=code;
+ try{masterURL=validMaster(address.trim());pairToken=code.trim();if(!pairToken)throw Error('Enter the pairing token printed by the Master');status.textContent='Connecting to local Master…';world=await api('/api/world');connecting=false;if(!await send({kind:'register',node:nodeId,role}))throw Error('Pairing failed');draftToken='';error.textContent='';navigate('Home')}
+ catch(e){connecting=false;masterURL='';pairToken='';render(true);error.textContent=e instanceof TypeError?'Connection blocked or unreachable. Check that the Master is running with --allow-pages, use its LAN IP (not localhost), and allow local network access for this site in your browser. Try current Chrome.':'Cannot connect: '+e.message}
 }
 function stopMotion(){motionActive=false;window.removeEventListener('deviceorientation',onMotion)}
 function queueGyro(angles){gyroDraft=angles.map(v=>Math.round(v*10)/10);pendingGyro=[...gyroDraft];document.querySelectorAll('[data-angle]').forEach(n=>{const i=+n.dataset.angle;if(n.tagName==='INPUT')n.value=gyroDraft[i];else n.textContent=gyroDraft[i].toFixed(1)+'°'})}
@@ -80,10 +83,10 @@ function navigate(name){page=name;selected='all';lastSignature='';dragging=false
 async function register(){await send({kind:'register',node:nodeId,role})}
 async function changeRole(next){role=next;localStorage.setItem('groupo-role',role);pendingSliders.clear();pendingGyro=null;stopMotion();await register();navigate('Home')}
 back.onclick=()=>navigate('Home');document.querySelector('#setup').onclick=()=>navigate('Settings');
-function signature(){return JSON.stringify([page,selected,world.devices.map(d=>[d.id,d.on,d.online,d.brightness,d.color]),world.chase,world.speed,world.simulation,role,world.nodes?.map(n=>[n.id,n.number,n.role,n.values,n.bindings,n.angles,n.gyro_bindings,n.online])])}
+function signature(){return JSON.stringify([page,selected,world.devices.map(d=>[d.id,d.on,d.online,d.brightness,d.color]),world.chase,world.speed,world.simulation,world.version,world.pages_enabled,role,world.nodes?.map(n=>[n.id,n.number,n.role,n.values,n.bindings,n.angles,n.gyro_bindings,n.online])])}
 function render(force){
- if(hosted&&!connected()){status.textContent='GitHub Pages · Connect to your local Groupo Master';if(!force)return;title.textContent='Groupo';back.hidden=true;app.replaceChildren();const card=el('section',undefined,'input-node');card.append(el('strong','Connect to your Groupo World'),el('p','Start the Master with --allow-pages, then enter the LAN URL and pairing token shown in the terminal.'));const addr=el('input'),key=el('input');addr.placeholder='http://192.168.x.x:8081';addr.type='url';addr.setAttribute('aria-label','Master LAN URL');key.placeholder='Pairing token';key.type='password';key.setAttribute('aria-label','Pairing token');card.append(addr,key,button('Connect',()=>connectMaster(addr.value,key.value)));app.append(card);return}
- status.textContent=(world.simulation?'Simulation · ':'Groupo World · ')+world.devices.filter(d=>d.online).length+' bulbs online · Desktop Master';
+ if(hosted&&!connected()){status.textContent='GitHub Pages · UI v'+CLIENT_VERSION+' · Master not connected';if(!force)return;title.textContent='Groupo';back.hidden=true;app.replaceChildren();const card=el('section',undefined,'input-node');card.append(el('strong','Connect to your Groupo World'),el('p','Start the Master with --allow-pages, then enter the LAN URL and pairing token shown in the terminal.'));const addr=el('input'),key=el('input');addr.placeholder='http://192.168.x.x:8081';addr.type='url';addr.setAttribute('aria-label','Master LAN URL');key.placeholder='Pairing token';key.type='password';key.setAttribute('aria-label','Pairing token');addr.value=draftAddress;key.value=draftToken;card.append(addr,key,button('Connect',()=>connectMaster(addr.value,key.value)));app.append(card);return}
+ status.textContent=(world.simulation?'Simulation · ':'Groupo World · ')+world.devices.filter(d=>d.online).length+' bulbs online · UI v'+CLIENT_VERSION+' · Master '+(world.version?'v'+world.version:'…');
  if(world.error)error.textContent=world.error;
  if(!force&&(dragging||pendingSliders.size||pendingGyro||(role==='gyro'&&page==='Home'&&motionActive)))return;
  const sig=signature();if(!force&&sig===lastSignature)return;lastSignature=sig;
@@ -116,7 +119,7 @@ function render(force){
  }else if(page==='Home'){
    for(let i=0;i<categories.length;i+=4){const p=panel();for(const [name,icon] of categories.slice(i,i+4)){const b=button('',()=>navigate(name),'tile');b.append(el('span',icon,'icon'),el('span',name));if(name==='Lights')b.append(el('small',world.devices.length+' discovered'));p.append(b)}grid.append(p)}
  }else if(page==='Lights'){
-   if(!world.devices.length){const box=el('div',undefined,'notice');box.append(el('p','No bulbs discovered yet. Confirm LAN Control is enabled in the Govee app and the desktop is on the same LAN.'),button('Scan',()=>action('scan')));app.prepend(box)}
+   if(!world.devices.length){const box=el('div',undefined,'notice');box.append(el('p','No bulbs discovered yet. Enable LAN Control for each bulb in Govee Home, power it on, and ensure it shares the Master’s LAN.'),button('Scan',()=>action('scan')));app.prepend(box)}
    for(let i=0;i<world.devices.length;i+=4){const p=panel();for(const d of world.devices.slice(i,i+4)){
        const b=button('',()=>{selected=d.id;render(true)},'tile'),lamp=el('span',undefined,'lamp'+(d.on===true?' on':''));lamp.style.setProperty('--lamp',d.color||'#ffc080');b.append(lamp,el('span','Bulb '+d.number),el('small',d.online===false?'Offline':d.on===null?'Unknown':d.on?'On':'Off'));b.setAttribute('aria-pressed',selected===d.id);p.append(b)
    }grid.append(p)}
@@ -130,7 +133,7 @@ function render(force){
    const p2=panel(),c2=el('div',undefined,'controls');p2.append(c2);grid.append(p2);c2.append(el('strong','Rainbow chase'),button(world.chase?'Stop':'Start',()=>action('chase',!world.chase)),slider('Speed',world.speed,0,100,v=>action('speed',v)),button('Scan for lights',()=>action('scan')));
  }else if(page==='Settings'){
    const p=el('div',undefined,'input-node'),select=el('select');select.setAttribute('aria-label','Act as');for(const [key,caption] of roles){const opt=el('option',caption);opt.value=key;select.append(opt)}select.value=role;select.onchange=()=>changeRole(select.value);
-   const r=el('label','Act as','role-row');r.append(select);p.append(r,el('p','The desktop server remains the World Master. This browser can use a controller or sensor interface.'),button('Discover lights',()=>action('scan')));if(hosted)p.append(button('Disconnect Pages client',()=>{stopMotion();masterURL='';pairToken='';pendingGyro=null;pendingSliders.clear();world={devices:[],nodes:[],simulation:false,chase:false,speed:35};navigate('Home')}));app.prepend(p);
+   const r=el('label','Act as','role-row');r.append(select);p.append(r,el('p','The desktop server remains the World Master. This browser can use a controller or sensor interface.'),el('small','UI v'+CLIENT_VERSION+' · Master '+(world.version?'v'+world.version:'unknown'),'muted'),el('small','Pages access: '+(world.pages_enabled===true?'Enabled':world.pages_enabled===false?'Disabled':'Not reported by Master'),'muted'),button('Discover lights',()=>action('scan')));if(hosted)p.append(button('Disconnect Pages client',()=>{stopMotion();masterURL='';pairToken='';draftToken='';draftAddress='';pendingGyro=null;pendingSliders.clear();world={devices:[],nodes:[],simulation:false,chase:false,speed:35};navigate('Home')}));app.prepend(p);
  }else if(page==='Inputs'){
    const nodes=(world.nodes||[]).filter(n=>n.role==='sliders'||n.role==='gyro');
    if(!nodes.length)app.prepend(el('div','No sensors. Open Groupo on a second device and choose Four-slider sensor or Gyro sensor in Settings.','notice'));

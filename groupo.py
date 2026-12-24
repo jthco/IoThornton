@@ -1,4 +1,4 @@
-"""Groupo 0.3: desktop Master, Govee lights, sliders and orientation sensors."""
+"""Groupo 0.4: desktop Master, Govee lights, sliders and orientation sensors."""
 import argparse
 import colorsys
 import http.server
@@ -112,7 +112,7 @@ class World:
 
     def snapshot(self):
         with self.lock:
-            return {"version":"0.3","role":"master","simulation":self.simulate,"chase":self.chase,"speed":self.speed,"error":self.error,
+            return {"version":"0.4","role":"master","simulation":self.simulate,"chase":self.chase,"speed":self.speed,"error":self.error,
                     "devices":[dict(d,online=self.simulate or time.time()-d["seen"]<90) for d in sorted(self.devices.values(),key=lambda x:x["number"])],
                     "nodes":[dict(n,values=list(n["values"]),bindings=list(n["bindings"]),angles=list(n["angles"]),gyro_bindings=list(n["gyro_bindings"]),online=time.time()-n["seen"]<35) for n in self.nodes.values()]}
 
@@ -259,6 +259,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.headers.get("Access-Control-Request-Private-Network")=="true":
             self.send_header("Access-Control-Allow-Private-Network","true")
         self.send_header("Content-Length","0");self.end_headers()
+    def snapshot(self):
+        return dict(self.server.world.snapshot(),pages_enabled=getattr(self.server,"allow_pages",False))
     def response(self,status,data,mime="application/json"):
         if mime=="application/json":data=json.dumps(data).encode()
         self.send_response(status);self.send_header("Content-Type",mime)
@@ -270,7 +272,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path=="/":
             body=(ROOT/"index.html").read_text(encoding="utf-8").replace("__GROUPOTOKEN__",TOKEN)
             self.response(200,body.encode(),"text/html; charset=utf-8")
-        elif self.path=="/api/world":self.response(200,self.server.world.snapshot())
+        elif self.path=="/api/world":self.response(200,self.snapshot())
         else:self.response(404,{"error":"Not found"})
     def do_POST(self):
         if self.path!="/api/action":self.response(404,{"error":"Not found"});return
@@ -282,7 +284,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             data=json.loads(self.rfile.read(size))
             if not isinstance(data,dict):raise ValueError("Expected a JSON object")
             self.server.world.action(data)
-            self.response(200,self.server.world.snapshot())
+            self.response(200,self.snapshot())
         except (ValueError,TypeError,KeyError,OSError) as e:self.response(400,{"error":str(e)})
 
 def main():
@@ -300,7 +302,7 @@ def main():
         server=http.server.ThreadingHTTPServer((args.bind,args.port),Handler)
         server.world=world
         server.allow_pages=args.allow_pages
-        print(f"Groupo 0.3 — {'SIMULATION' if args.simulate else 'LAN CONTROL'}",flush=True)
+        print(f"Groupo 0.4 — {'SIMULATION' if args.simulate else 'LAN CONTROL'}",flush=True)
         print(f"Desktop: http://localhost:{args.port}",flush=True)
         if args.bind!="127.0.0.1":print(f"Phone: http://{args.interface or lan_ip()}:{args.port} (trusted LAN only)",flush=True)
         if args.allow_pages:

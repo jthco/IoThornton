@@ -84,7 +84,7 @@ class Integration(unittest.TestCase):
         self.assertEqual(e.exception.code,403)
         with req(token=groupo.TOKEN) as r:
             self.assertEqual(r.headers['Access-Control-Allow-Origin'],origin)
-            self.assertEqual(json.load(r)['version'],'0.3')
+            data=json.load(r);self.assertEqual(data['version'],'0.4');self.assertTrue(data['pages_enabled'])
         with req('/api/action','POST',groupo.TOKEN,body={'kind':'register','node':'pages-phone','role':'gyro'}) as r:
             self.assertEqual(json.load(r)['nodes'][0]['role'],'gyro')
         with self.assertRaises(urllib.error.HTTPError) as e:req(token=groupo.TOKEN,site='https://evil.example')
