@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Groupo</title>
+<style>
+:root{color-scheme:dark;--bg:#141b1a;--panel:#222e2b;--button:#30423c;--line:#52685e;--text:#ecf6f0;--muted:#aebfb5;--accent:#84e0ac}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px system-ui,sans-serif}
+header{position:sticky;top:0;background:var(--bg);padding:10px 16px;display:flex;align-items:center;gap:12px;z-index:2;border-bottom:1px solid var(--line)}
+header h1{font-size:23px;margin:0;flex:1;letter-spacing:-.7px}header button{width:auto;min-height:36px}
+button,input{font:inherit}button{border:1px solid var(--line);background:var(--button);color:var(--text);border-radius:9px;padding:9px;min-height:44px;cursor:pointer;touch-action:manipulation}
+button:focus-visible,input:focus-visible{outline:3px solid var(--accent)}button[aria-pressed=true]{border-color:var(--accent);background:#315943}
+main{max-width:1250px;margin:auto;padding:16px}
+.panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:10px}
+.panel{aspect-ratio:1;background:var(--panel);border-radius:12px;padding:10px;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:8px;min-width:0}
+.panel:has(.controls){display:flex;flex-direction:column;justify-content:center;aspect-ratio:1}
+.tile{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;line-height:1.1;min-width:0}
+.icon{font-size:28px}.tile small,.muted{font-size:12px;color:var(--muted)}.lamp{width:30px;height:30px;background:#475650;border-radius:50%;display:block;border:1px solid #6e8276}.lamp.on{background:var(--lamp);box-shadow:0 0 14px var(--lamp)}
+.controls{display:grid;gap:10px}.row{display:flex;gap:8px;align-items:center}.row>*{flex:1}.row input[type=color]{max-width:48px;min-height:36px;background:transparent;border:0;padding:0}input[type=range]{width:100%;accent-color:var(--accent)}label{display:block;font-size:13px}#status{padding:9px 16px;font-size:12px;color:var(--muted)}#error{color:#ffb0a4;padding:0 16px}#back[hidden]{display:none}.notice{border:1px solid var(--line);padding:16px;border-radius:9px;color:var(--muted);max-width:480px;margin:0 auto 12px;line-height:1.45}
+@media(max-width:480px){main{padding:10px}.panels{grid-template-columns:1fr;max-width:280px;margin:auto}.panel{width:100%}}@media(orientation:landscape) and (max-height:450px){header{padding:5px 10px}header h1{font-size:17px}.panels{grid-template-columns:repeat(auto-fit,minmax(130px,1fr));max-width:none}.panel{padding:6px;gap:4px}.tile{gap:3px;font-size:12px;padding:4px}.icon{font-size:20px}.tile small{font-size:10px}}
+</style>
+</head>
+<body>
+<header><button id="back" hidden>‹ Home</button><h1 id="title">Groupo</h1><button id="setup" aria-label="Settings">⚙</button></header>
+<div id="status" role="status">Connecting…</div><div id="error" role="alert"></div><main id="app"></main>
+<script>
+'use strict';
+const token='__GROUPOTOKEN__', app=document.querySelector('#app'), back=document.querySelector('#back'), title=document.querySelector('#title'), status=document.querySelector('#status'), error=document.querySelector('#error');
+const categories=[['Lights','💡'],['Servos','⚙'],['Relays','⇄'],['Sensors','🌡'],['Outputs','⚡'],['Inputs','🎚'],['IR','▣'],['Sound','♪']];
+let world={devices:[],simulation:false,chase:false,speed:35},page='Home',selected='all',lastSignature='',busy=false,dragging=false;
+const el=(tag,txt,cls)=>{const n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;if(cls)n.className=cls;return n;};
+function button(text,fn,cls){const b=el('button',text,cls);b.onclick=fn;return b}
+function panel(){const p=el('section',undefined,'panel');return p}
+function action(kind,value,id){return send({kind,value,id})}
+async function send(body){
+  busy=true;error.textContent='';
+  try{const r=await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json','X-Groupo-Token':token},body:JSON.stringify(body)});const data=await r.json();if(!r.ok)throw Error(data.error);world=data;render(false)}
+  catch(e){error.textContent=e.message}finally{busy=false}
+}
+function navigate(name){page=name;selected='all';lastSignature='';render(true)}
+back.onclick=()=>navigate('Home');document.querySelector('#setup').onclick=()=>navigate('Settings');
+function signature(){return JSON.stringify([page,selected,world.devices.map(d=>[d.id,d.on,d.online,d.brightness,d.color]),world.chase,world.speed,world.simulation])}
+function render(force){
+ status.textContent=(world.simulation?'Simulation · ':'Groupo World · ')+world.devices.filter(d=>d.online).length+' bulbs online · Desktop Master';
+ if(world.error)error.textContent=world.error;
+ if(page==='Lights'&&!force&&dragging)return;
+ const sig=signature();if(!force&&sig===lastSignature)return;lastSignature=sig;
+ title.textContent=page==='Home'?'Groupo':page;back.hidden=page==='Home';app.replaceChildren();
+ const grid=el('div',undefined,'panels');app.append(grid);
+ if(page==='Home'){
+   for(let i=0;i<categories.length;i+=4){const p=panel();for(const [name,icon] of categories.slice(i,i+4)){const b=button('',()=>navigate(name),'tile');b.append(el('span',icon,'icon'),el('span',name));if(name==='Lights')b.append(el('small',world.devices.length+' discovered'));p.append(b)}grid.append(p)}
+ }else if(page==='Lights'){
+   if(!world.devices.length){const box=el('div',undefined,'notice');box.append(el('p','No bulbs discovered yet. Confirm LAN Control is enabled in the Govee app and the desktop is on the same LAN.'),button('Scan',()=>action('scan')));app.prepend(box)}
+   for(let i=0;i<world.devices.length;i+=4){const p=panel();for(const d of world.devices.slice(i,i+4)){
+       const b=button('',()=>{selected=d.id;render(true)},'tile'),lamp=el('span',undefined,'lamp'+(d.on===true?' on':''));lamp.style.setProperty('--lamp',d.color||'#ffc080');b.append(lamp,el('span','Bulb '+d.number),el('small',d.online===false?'Offline':d.on===null?'Unknown':d.on?'On':'Off'));b.setAttribute('aria-pressed',selected===d.id);p.append(b)
+   }grid.append(p)}
+   const p=panel(),controls=el('div',undefined,'controls');p.append(controls);grid.append(p);
+   const d=world.devices.find(v=>v.id===selected);controls.append(el('strong',d?'Bulb '+d.number:'All bulbs'));
+   if(d)controls.append(button('Select all',()=>{selected='all';render(true)}));
+   const row=el('div',undefined,'row');row.append(button('On',()=>action('on',true,selected)),button('Off',()=>action('on',false,selected)));controls.append(row);
+   function slider(name,value,min,max,callback){const l=el('label',name+' · '+value+'%'),r=el('input');r.type='range';r.min=min;r.max=max;r.value=value;r.setAttribute('aria-label',name);r.onpointerdown=()=>dragging=true;r.onpointerup=()=>dragging=false;r.onpointercancel=()=>dragging=false;r.oninput=()=>{dragging=true;l.firstChild.nodeValue=name+' · '+r.value+'%'};r.onchange=()=>{dragging=false;callback(+r.value)};r.onblur=()=>{dragging=false};l.append(r);return l}
+   controls.append(slider('Brightness',d?.brightness??60,1,100,v=>action('brightness',v,selected)));
+   const colorRow=el('div',undefined,'row'),color=el('input');color.type='color';color.value=d?.color||'#ffc080';color.setAttribute('aria-label','Colour');color.onfocus=()=>dragging=true;color.onchange=()=>{dragging=false;action('color',color.value,selected)};color.onblur=()=>dragging=false;colorRow.append(el('span','Colour'),color);controls.append(colorRow);
+   const p2=panel(),c2=el('div',undefined,'controls');p2.append(c2);grid.append(p2);c2.append(el('strong','Rainbow chase'),button(world.chase?'Stop':'Start',()=>action('chase',!world.chase)),slider('Speed',world.speed,0,100,v=>action('speed',v)),button('Scan for lights',()=>action('scan')));
+ }else if(page==='Settings'){
+   const p=el('div',undefined,'notice');p.append(el('strong','Role: Desktop Master'),el('p','This first release coordinates the LAN lights from your desktop. ESP32 roles and other peripherals are reserved for the firmware stage.'),button('Discover lights',()=>action('scan')));app.prepend(p)
+ }else{
+   const p=el('div',undefined,'notice');p.append(el('strong',page),el('p','Hardware interface reserved. No connected devices or simulated commands on this page.'));app.prepend(p)
+ }
+}
+async function refresh(){if(!busy)try{const r=await fetch('/api/world',{cache:'no-store'});if(!r.ok)throw Error('Cannot reach Groupo Master');world=await r.json();render(false)}catch(e){status.textContent='Groupo Master disconnected';error.textContent=e.message}}
+render(true);refresh();setInterval(refresh,700);
+</script>
+</body>
+</html>
