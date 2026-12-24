@@ -1,4 +1,4 @@
-# Groupo 0.2 — Desktop Master & Four-slider sensor
+# Groupo 0.3 — Desktop Master, sliders & gyro inputs
 
 First milestone: discover and control real Govee LAN bulbs, expose the same responsive browser UI to desktop and phone, and use the desktop as the temporary Master.
 
@@ -26,7 +26,7 @@ The default port is now 8081, since your desktop already has a service on 8080. 
 - Two-by-two button squares in reusable panels. Lights appear in groups of four; control and chase panels are also square.
 - Brightness, colour, on/off and adjustable rainbow chase.
 - Govee device discovery keyed by device ID. Displayed state is optimistic until the next Govee status response; UDP commands are not guaranteed delivery.
-- No ESP32 firmware yet. Browser-based Master interface, other controller and four-slider sensor roles work; gyro is reserved. Non-light hardware drivers are future work. No relays in the Christmas demo.
+- No ESP32 firmware yet. Browser-based Master interface, other controller, four-slider sensor, and gyro-angle input roles work; physical phone orientation requires browser support and HTTPS. Non-light hardware drivers are future work. No relays in the Christmas demo.
 - This first build uses Python as a convenient desktop bridge; it is not a claim that an ESP32 can execute a browser app or this desktop Python program. Preserve the shared world control API when implementing ESP32 firmware, and render equivalent native display controls on the ESP32.
 - Use only on your trusted private LAN. No login or encrypted transport; do not expose port 8081 or forward it to the Internet.
 - Rainbow chase sends repeated colour commands. Start at lower speeds. Stop manually if network latency or bulb response causes lag.
@@ -38,4 +38,22 @@ The default port is now 8081, since your desktop already has a service on 8080. 
 4. Start the rainbow chase in Lights, then move its assigned speed slider on the phone. Moving the slider updates the shared World; it doesn't itself start the chase.
 5. Choose Other controller in Settings to use the phone as a normal controller again.
 
-Each browser gets a persistent node ID and client role. Actual authority remains with the desktop server. Node values and assignments are in RAM for this prototype and are lost when the server stops. A gyro role is reserved but does not publish motion data yet. ESP32 deployment is not implemented.
+Each browser gets a persistent node ID and client role. Actual authority remains with the desktop server. Node values and assignments are in RAM for this prototype and are lost when the server stops. ESP32 deployment is not implemented.
+
+## Gyro sensor
+Choose **Gyro sensor** in Settings. It publishes three separate orientation angles:
+- Alpha: 0 to 360 degrees (rotation about Z).
+- Beta: -180 to 180 degrees (front-to-back rotation about X).
+- Gamma: -90 to 90 degrees (side-to-side rotation about Y).
+
+The local HTTP app supports manual angles for demonstration. On a supported secure-context browser, tap Use phone motion to opt in to the phone's actual orientation events. All three angles are published together; actual availability depends on device/browser permissions and sensors. This is orientation, not raw gyro angular velocity. The Inputs page displays the angles and allows independent bindings to brightness or chase speed, normalized over each angle's range. Bindings are optional, and avoid assigning multiple moving inputs to the same destination.
+
+## GitHub Pages
+Publish main branch / (root) in repository Settings > Pages. The root index.html is both the local app and the hosted client. GitHub Pages itself does not run the Master or the Govee UDP protocol.
+- On the PC, run `py -3 groupo.py --allow-pages` (optionally `--simulate`).
+- Visit the HTTPS project page from a supported current browser on the same house LAN.
+- Enter the private IPv4 URL and per-run pairing token printed by the Master. Approve the browser's local-network permission if prompted.
+- Use Settings > Gyro sensor > Use phone motion on the phone.
+- A cross-origin connection requires browser Local Network Access support. Current Chrome supports HTTP private-IP access from HTTPS with a permission grant; other browsers may block it. If it fails, open the normal local HTTP URL and use manual angles.
+- The Master accepts cross-origin API access only from https://jthco.github.io, only when `--allow-pages` is explicitly supplied, and only with the per-run token. Keep this token private. Direct LAN HTTP remains unencrypted and intended only for trusted networks. Never port-forward the Master. The token stays in the hosted page's memory, not in the URL or permanent browser storage.
+- The GitHub origin is shared by projects under jthco.github.io; trust the hosted code and never share the token. No cloud relay or cloud bulb control is used.

@@ -54,6 +54,43 @@ class Integration(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as e:
             self.action({'kind':'slider','node':node,'channel':4,'value':99})
         self.assertEqual(e.exception.code,400)
+    def test_gyro_world(self):
+        node='gyro-phone'
+        result=self.action({'kind':'register','node':node,'role':'gyro'})
+        self.assertEqual(result['nodes'][0]['angles'],[0,0,0])
+        self.action({'kind':'gyro_binding','node':node,'channel':0,'value':'speed'})
+        self.action({'kind':'gyro_binding','node':node,'channel':2,'value':'brightness'})
+        result=self.action({'kind':'gyro','node':node,'angles':[180,-90,45]})
+        self.assertEqual(result['nodes'][0]['angles'],[180,-90,45])
+        self.assertEqual(result['speed'],50)
+        self.assertTrue(all(d['brightness']==75 for d in result['devices']))
+        for bad in ([0,0,91],[0,0],['2',0,0],[0,float('nan'),0]):
+            with self.assertRaises(urllib.error.HTTPError) as e:self.action({'kind':'gyro','node':node,'angles':bad})
+            self.assertEqual(e.exception.code,400)
+    def test_pages_pairing(self):
+        origin=groupo.PAGES_ORIGIN
+        def req(path='/api/world',method='GET',token=None,site=origin,body=None):
+            headers={'Origin':site}
+            if token:headers['X-Groupo-Token']=token
+            if body:headers['Content-Type']='application/json'
+            return urllib.request.urlopen(urllib.request.Request(self.url+path,method=method,headers=headers,data=json.dumps(body).encode() if body else None))
+        with self.assertRaises(urllib.error.HTTPError) as e:req(token=groupo.TOKEN)
+        self.assertEqual(e.exception.code,403)
+        self.server.allow_pages=True
+        with req(method='OPTIONS') as r:
+            self.assertEqual(r.status,204)
+            self.assertEqual(r.headers['Access-Control-Allow-Origin'],origin)
+        with self.assertRaises(urllib.error.HTTPError) as e:req()
+        self.assertEqual(e.exception.code,403)
+        with req(token=groupo.TOKEN) as r:
+            self.assertEqual(r.headers['Access-Control-Allow-Origin'],origin)
+            self.assertEqual(json.load(r)['version'],'0.3')
+        with req('/api/action','POST',groupo.TOKEN,body={'kind':'register','node':'pages-phone','role':'gyro'}) as r:
+            self.assertEqual(json.load(r)['nodes'][0]['role'],'gyro')
+        with self.assertRaises(urllib.error.HTTPError) as e:req(token=groupo.TOKEN,site='https://evil.example')
+        self.assertEqual(e.exception.code,403)
+        with self.assertRaises(urllib.error.HTTPError) as e:req('/',token=groupo.TOKEN)
+        self.assertEqual(e.exception.code,403)
     def test_invalid_actions(self):
         with self.assertRaises(urllib.error.HTTPError) as e:self.action({'kind':'brightness','id':'all','value':200})
         self.assertEqual(e.exception.code,400)

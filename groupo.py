@@ -1,4 +1,4 @@
-"""Groupo 0.2: desktop Master, Govee bulbs and network slider sensors."""
+"""Groupo 0.3: desktop Master, Govee lights, sliders and orientation sensors."""
 import argparse
 import colorsys
 import http.server
@@ -6,6 +6,7 @@ import ipaddress
 import json
 import secrets
 import re
+import math
 import socket
 import threading
 import time
@@ -15,6 +16,8 @@ GROUP = "239.255.255.250"
 SCAN_PORT, RX_PORT, DEVICE_PORT = 4001, 4002, 4003
 ROOT = Path(__file__).resolve().parent
 TOKEN = secrets.token_urlsafe(24)
+PAGES_ORIGIN = "https://jthco.github.io"
+ANGLE_RANGES = ((0,360),(-180,180),(-90,90))
 
 def packet(cmd, data):
     return json.dumps({"msg": {"cmd": cmd, "data": data}}, separators=(",", ":")).encode()
@@ -109,9 +112,9 @@ class World:
 
     def snapshot(self):
         with self.lock:
-            return {"version":"0.2","role":"master","simulation":self.simulate,"chase":self.chase,"speed":self.speed,"error":self.error,
+            return {"version":"0.3","role":"master","simulation":self.simulate,"chase":self.chase,"speed":self.speed,"error":self.error,
                     "devices":[dict(d,online=self.simulate or time.time()-d["seen"]<90) for d in sorted(self.devices.values(),key=lambda x:x["number"])],
-                    "nodes":[dict(n,values=list(n["values"]),bindings=list(n["bindings"]),online=time.time()-n["seen"]<35) for n in self.nodes.values()]}
+                    "nodes":[dict(n,values=list(n["values"]),bindings=list(n["bindings"]),angles=list(n["angles"]),gyro_bindings=list(n["gyro_bindings"]),online=time.time()-n["seen"]<35) for n in self.nodes.values()]}
 
     def action(self,action):
         kind=action.get("kind")
@@ -122,7 +125,7 @@ class World:
                 if not isinstance(ident,str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}",ident):raise ValueError("Invalid node ID")
                 if role not in ("master","controller","sliders","gyro"):raise ValueError("Invalid role")
                 if ident not in self.nodes:
-                    self.nodes[ident]={"id":ident,"number":len(self.nodes)+1,"role":role,"values":[0,0,0,0],"bindings":[None,None,None,None],"seen":time.time()}
+                    self.nodes[ident]={"id":ident,"number":len(self.nodes)+1,"role":role,"values":[0,0,0,0],"bindings":[None,None,None,None],"angles":[0,0,0],"gyro_bindings":[None,None,None],"seen":time.time()}
                 self.nodes[ident].update(role=role,seen=time.time())
                 return
             if kind in ("slider","binding"):
@@ -143,6 +146,29 @@ class World:
                     if binding=="brightness":
                         for d in self.devices.values():self.apply(d,"brightness",max(1,value))
                     elif binding=="speed":self.speed=value
+                return
+            if kind in ("gyro","gyro_binding"):
+                ident=action.get("node")
+                n=self.nodes.get(ident) if isinstance(ident,str) else None
+                if not n or n["role"]!="gyro":raise ValueError("Unknown gyro node")
+                if kind=="gyro_binding":
+                    ch=action.get("channel");value=action.get("value")
+                    if type(ch) is not int or not 0<=ch<3:raise ValueError("Invalid angle channel")
+                    if value not in (None,"brightness","speed"):raise ValueError("Invalid binding")
+                    n["gyro_bindings"][ch]=value
+                else:
+                    angles=action.get("angles")
+                    if not isinstance(angles,list) or len(angles)!=3:raise ValueError("Expected three angles")
+                    if any(type(v) not in (int,float) or not math.isfinite(v) or not lo<=v<=hi for v,(lo,hi) in zip(angles,ANGLE_RANGES)):
+                        raise ValueError("Angles outside alpha 0–360, beta -180–180, gamma -90–90")
+                    old=n["angles"];n["angles"]=[round(v,1) for v in angles];n["seen"]=time.time()
+                    for i,(lo,hi) in enumerate(ANGLE_RANGES):
+                        val=round((n["angles"][i]-lo)*100/(hi-lo))
+                        prev=round((old[i]-lo)*100/(hi-lo))
+                        binding=n["gyro_bindings"][i]
+                        if val!=prev and binding=="brightness":
+                            for d in self.devices.values():self.apply(d,"brightness",max(1,val))
+                        elif val!=prev and binding=="speed":self.speed=val
                 return
             if kind=="scan":
                 self.scan();return
@@ -212,12 +238,35 @@ class World:
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self,*args):pass
+    def pages_origin(self):
+        return (getattr(self.server,"allow_pages",False) and self.headers.get("Origin")==PAGES_ORIGIN
+                and self.path in ("/api/world","/api/action"))
+    def external_origin(self):
+        origin=self.headers.get("Origin")
+        return bool(origin and origin!="http://"+self.headers.get("Host",""))
+    def paired(self):
+        return secrets.compare_digest(self.headers.get("X-Groupo-Token",""),TOKEN)
+    def cors(self):
+        if self.pages_origin():
+            self.send_header("Access-Control-Allow-Origin",PAGES_ORIGIN)
+            self.send_header("Vary","Origin")
+    def do_OPTIONS(self):
+        if not self.pages_origin():
+            self.response(403,{"error":"Pages access not enabled or origin not allowed"});return
+        self.send_response(204);self.cors()
+        self.send_header("Access-Control-Allow-Methods","GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers","Content-Type, X-Groupo-Token")
+        if self.headers.get("Access-Control-Request-Private-Network")=="true":
+            self.send_header("Access-Control-Allow-Private-Network","true")
+        self.send_header("Content-Length","0");self.end_headers()
     def response(self,status,data,mime="application/json"):
         if mime=="application/json":data=json.dumps(data).encode()
         self.send_response(status);self.send_header("Content-Type",mime)
         self.send_header("Content-Length",str(len(data)));self.send_header("Cache-Control","no-store")
-        self.send_header("X-Content-Type-Options","nosniff");self.end_headers();self.wfile.write(data)
+        self.send_header("X-Content-Type-Options","nosniff");self.cors();self.end_headers();self.wfile.write(data)
     def do_GET(self):
+        if self.external_origin() and (not self.pages_origin() or not self.paired()):
+            self.response(403,{"error":"Pages access not enabled or pairing token invalid"});return
         if self.path=="/":
             body=(ROOT/"index.html").read_text(encoding="utf-8").replace("__GROUPOTOKEN__",TOKEN)
             self.response(200,body.encode(),"text/html; charset=utf-8")
@@ -225,7 +274,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         else:self.response(404,{"error":"Not found"})
     def do_POST(self):
         if self.path!="/api/action":self.response(404,{"error":"Not found"});return
-        if self.headers.get("X-Groupo-Token")!=TOKEN or self.headers.get("Content-Type","").split(";")[0]!="application/json":
+        if (self.external_origin() and not self.pages_origin()) or not self.paired() or self.headers.get("Content-Type","").split(";")[0]!="application/json":
             self.response(403,{"error":"Invalid request token"});return
         try:
             size=int(self.headers.get("Content-Length","0"))
@@ -242,6 +291,7 @@ def main():
     parser.add_argument("--bind",default="0.0.0.0",help="HTTP bind address; use 127.0.0.1 for desktop only")
     parser.add_argument("--port",type=int,default=8081)
     parser.add_argument("--interface",help="Optional IPv4 address of the LAN adapter")
+    parser.add_argument("--allow-pages",action="store_true",help="Permit paired HTTPS client from jthco.github.io on this trusted LAN")
     args=parser.parse_args()
     if args.interface:ipaddress.IPv4Address(args.interface)
     try:world=World(args.interface,args.simulate)
@@ -249,9 +299,13 @@ def main():
     try:
         server=http.server.ThreadingHTTPServer((args.bind,args.port),Handler)
         server.world=world
-        print(f"Groupo 0.2 — {'SIMULATION' if args.simulate else 'LAN CONTROL'}",flush=True)
+        server.allow_pages=args.allow_pages
+        print(f"Groupo 0.3 — {'SIMULATION' if args.simulate else 'LAN CONTROL'}",flush=True)
         print(f"Desktop: http://localhost:{args.port}",flush=True)
         if args.bind!="127.0.0.1":print(f"Phone: http://{args.interface or lan_ip()}:{args.port} (trusted LAN only)",flush=True)
+        if args.allow_pages:
+            print(f"Pages pairing token: {TOKEN}",flush=True)
+            print("Enter this token only in your trusted Groupo Pages client. Do not share it.",flush=True)
         print("Ctrl+C to stop.",flush=True)
         server.serve_forever()
     except KeyboardInterrupt:pass

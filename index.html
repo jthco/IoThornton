@@ -17,7 +17,7 @@ main{max-width:1250px;margin:auto;padding:16px}
 .tile{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;line-height:1.1;min-width:0}
 .icon{font-size:28px}.tile small,.muted{font-size:12px;color:var(--muted)}.lamp{width:30px;height:30px;background:#475650;border-radius:50%;display:block;border:1px solid #6e8276}.lamp.on{background:var(--lamp);box-shadow:0 0 14px var(--lamp)}
 .controls{display:grid;gap:10px}.row{display:flex;gap:8px;align-items:center}.row>*{flex:1}.row input[type=color]{max-width:48px;min-height:36px;background:transparent;border:0;padding:0}input[type=range]{width:100%;accent-color:var(--accent)}label{display:block;font-size:13px}#status{padding:9px 16px;font-size:12px;color:var(--muted)}#error{color:#ffb0a4;padding:0 16px}#back[hidden]{display:none}.notice{border:1px solid var(--line);padding:16px;border-radius:9px;color:var(--muted);max-width:480px;margin:0 auto 12px;line-height:1.45}
-.slider-panel{grid-template-rows:1fr;grid-template-columns:1fr 1fr}.slider-cell{display:flex;flex-direction:column;align-items:center;min-height:0;gap:6px;padding:6px}.slider-cell input[type=range]{writing-mode:vertical-lr;direction:rtl;flex:1;width:45px;min-height:0;touch-action:none}.slider-value{font-variant-numeric:tabular-nums;font-size:24px;font-weight:650}.input-node{border:1px solid var(--line);background:var(--panel);padding:12px;border-radius:12px;display:grid;gap:8px;max-width:560px;margin:0 auto 10px}.binding-row{display:grid;grid-template-columns:minmax(75px,1fr) 1fr;align-items:center;gap:6px}.binding-row select{width:100%;font-size:13px}.input-node h3{margin:0;font-size:17px}.role-row{display:grid;gap:8px;margin:10px 0}@media(max-width:480px){main{padding:10px}.panels{grid-template-columns:1fr;max-width:280px;margin:auto}.panel{width:100%}}@media(orientation:landscape) and (max-height:450px){header{padding:5px 10px}header h1{font-size:17px}.panels{grid-template-columns:repeat(auto-fit,minmax(130px,1fr));max-width:none}.panel{padding:6px;gap:4px}.tile{gap:3px;font-size:12px;padding:4px}.icon{font-size:20px}.tile small{font-size:10px}}
+.slider-panel{grid-template-rows:1fr;grid-template-columns:1fr 1fr}.slider-cell{display:flex;flex-direction:column;align-items:center;min-height:0;gap:6px;padding:6px}.slider-cell input[type=range]{writing-mode:vertical-lr;direction:rtl;flex:1;width:45px;min-height:0;touch-action:none}.slider-value{font-variant-numeric:tabular-nums;font-size:24px;font-weight:650}.input-node{border:1px solid var(--line);background:var(--panel);padding:12px;border-radius:12px;display:grid;gap:8px;max-width:560px;margin:0 auto 10px}.binding-row{display:grid;grid-template-columns:minmax(75px,1fr) 1fr;align-items:center;gap:6px}.binding-row select{width:100%;font-size:13px}.input-node input[type=url],.input-node input[type=password]{width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--button);color:var(--text)}.input-node h3{margin:0;font-size:17px}.role-row{display:grid;gap:8px;margin:10px 0}@media(max-width:480px){main{padding:10px}.panels{grid-template-columns:1fr;max-width:280px;margin:auto}.panel{width:100%}}@media(orientation:landscape) and (max-height:450px){header{padding:5px 10px}header h1{font-size:17px}.panels{grid-template-columns:repeat(auto-fit,minmax(130px,1fr));max-width:none}.panel{padding:6px;gap:4px}.tile{gap:3px;font-size:12px;padding:4px}.icon{font-size:20px}.tile small{font-size:10px}}
 </style>
 </head>
 <body>
@@ -25,33 +25,67 @@ main{max-width:1250px;margin:auto;padding:16px}
 <div id="status" role="status">Connecting…</div><div id="error" role="alert"></div><main id="app"></main>
 <script>
 'use strict';
-const token='__GROUPOTOKEN__', app=document.querySelector('#app'), back=document.querySelector('#back'), title=document.querySelector('#title'), status=document.querySelector('#status'), error=document.querySelector('#error');
+const inlineToken='__GROUPOTOKEN__', hosted=inlineToken===['__GROUPO','TOKEN__'].join(''), app=document.querySelector('#app'), back=document.querySelector('#back'), title=document.querySelector('#title'), status=document.querySelector('#status'), error=document.querySelector('#error');
 const categories=[['Lights','💡'],['Servos','⚙'],['Relays','⇄'],['Sensors','🌡'],['Outputs','⚡'],['Inputs','🎚'],['IR','▣'],['Sound','♪']];
 const nodeId=localStorage.getItem('groupo-node')||('browser-'+Array.from(crypto.getRandomValues(new Uint32Array(3)),x=>x.toString(36)).join('-'));
 localStorage.setItem('groupo-node',nodeId);
 let role=localStorage.getItem('groupo-role')||((location.hostname==='localhost'||location.hostname==='127.0.0.1')?'master':'controller');
 let world={devices:[],nodes:[],simulation:false,chase:false,speed:35},page='Home',selected='all',lastSignature='',busy=false,dragging=false;
 const pendingSliders=new Map();
-const roles=[['master','Master interface'],['controller','Other controller'],['gyro','Gyro sensor (reserved)'],['sliders','Four-slider sensor']];
+const angleSpecs=[['Alpha',0,360],['Beta',-180,180],['Gamma',-90,90]];
+let masterURL='',pairToken=hosted?'':inlineToken,pendingGyro=null,gyroDraft=[0,0,0],motionActive=false;
+const connected=()=>!hosted||!!masterURL;
+const roles=[['master','Master interface'],['controller','Other controller'],['gyro','Gyro sensor'],['sliders','Four-slider sensor']];
 const myNode=()=>world.nodes?.find(n=>n.id===nodeId);
 const el=(tag,txt,cls)=>{const n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;if(cls)n.className=cls;return n;};
 function button(text,fn,cls){const b=el('button',text,cls);b.onclick=fn;return b}
 function panel(){const p=el('section',undefined,'panel');return p}
 function action(kind,value,id){return send({kind,value,id})}
+async function api(path,body){
+ const opts={cache:'no-store',headers:{'X-Groupo-Token':pairToken}};
+ if(hosted)opts.targetAddressSpace='local';
+ if(body!==undefined){opts.method='POST';opts.headers['Content-Type']='application/json';opts.body=JSON.stringify(body)}
+ const r=await fetch(masterURL+path,opts);const data=await r.json();if(!r.ok)throw Error(data.error||'Master connection failed');return data
+}
 async function send(body){
-  busy=true;error.textContent='';
-  try{const r=await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json','X-Groupo-Token':token},body:JSON.stringify(body)});const data=await r.json();if(!r.ok)throw Error(data.error);world=data;render(false)}
-  catch(e){error.textContent=e.message}finally{busy=false}
+  if(!connected())return false;busy=true;error.textContent='';
+  try{world=await api('/api/action',body);render(false);return true}
+  catch(e){error.textContent=e.message;return false}finally{busy=false}
+}
+function validMaster(raw){
+ const u=new URL(raw);const a=u.hostname.split('.').map(Number);
+ if(u.protocol!=='http:'||u.username||u.password||u.pathname!=='/'||u.search||u.hash||a.length!==4||a.some(v=>!Number.isInteger(v)||v<0||v>255)||!(/^\d+\.\d+\.\d+\.\d+$/.test(u.hostname)))throw Error('Enter the LAN HTTP URL printed by the Master');
+ if(!(a[0]===10||a[0]===192&&a[1]===168||a[0]===172&&a[1]>=16&&a[1]<=31))throw Error('Use a private home-network IPv4 address');
+ return u.origin
+}
+async function connectMaster(address,code){
+ try{masterURL=validMaster(address);pairToken=code.trim();if(!pairToken)throw Error('Enter the pairing token printed by the Master');world=await api('/api/world');if(!await send({kind:'register',node:nodeId,role}))throw Error('Pairing failed');error.textContent='';navigate('Home')}
+ catch(e){masterURL='';pairToken='';error.textContent='Cannot connect: '+e.message;render(true)}
+}
+function stopMotion(){motionActive=false;window.removeEventListener('deviceorientation',onMotion)}
+function queueGyro(angles){gyroDraft=angles.map(v=>Math.round(v*10)/10);pendingGyro=[...gyroDraft];document.querySelectorAll('[data-angle]').forEach(n=>{const i=+n.dataset.angle;if(n.tagName==='INPUT')n.value=gyroDraft[i];else n.textContent=gyroDraft[i].toFixed(1)+'°'})}
+function onMotion(e){
+ const a=[e.alpha,e.beta,e.gamma];if(a.some(v=>typeof v!=='number'||!Number.isFinite(v)))return;
+ queueGyro(a.map((v,i)=>Math.max(angleSpecs[i][1],Math.min(angleSpecs[i][2],v))));
+ const info=document.querySelector('#gyro-info');if(info)info.textContent='Live phone orientation'
+}
+async function startMotion(){
+ if(!window.isSecureContext||!window.DeviceOrientationEvent){error.textContent='Real phone orientation requires a supported browser and HTTPS. Use manual angles here.';return}
+ try{
+   if(typeof DeviceOrientationEvent.requestPermission==='function'&&await DeviceOrientationEvent.requestPermission()!=='granted')throw Error('Orientation permission not granted');
+   motionActive=true;window.addEventListener('deviceorientation',onMotion);render(true);
+ }catch(e){error.textContent=e.message}
 }
 function navigate(name){page=name;selected='all';lastSignature='';dragging=false;render(true)}
 async function register(){await send({kind:'register',node:nodeId,role})}
-async function changeRole(next){role=next;localStorage.setItem('groupo-role',role);pendingSliders.clear();await register();navigate('Home')}
+async function changeRole(next){role=next;localStorage.setItem('groupo-role',role);pendingSliders.clear();pendingGyro=null;stopMotion();await register();navigate('Home')}
 back.onclick=()=>navigate('Home');document.querySelector('#setup').onclick=()=>navigate('Settings');
-function signature(){return JSON.stringify([page,selected,world.devices.map(d=>[d.id,d.on,d.online,d.brightness,d.color]),world.chase,world.speed,world.simulation,role,world.nodes?.map(n=>[n.id,n.number,n.role,n.values,n.bindings,n.online])])}
+function signature(){return JSON.stringify([page,selected,world.devices.map(d=>[d.id,d.on,d.online,d.brightness,d.color]),world.chase,world.speed,world.simulation,role,world.nodes?.map(n=>[n.id,n.number,n.role,n.values,n.bindings,n.angles,n.gyro_bindings,n.online])])}
 function render(force){
+ if(hosted&&!connected()){status.textContent='GitHub Pages · Connect to your local Groupo Master';if(!force)return;title.textContent='Groupo';back.hidden=true;app.replaceChildren();const card=el('section',undefined,'input-node');card.append(el('strong','Connect to your Groupo World'),el('p','Start the Master with --allow-pages, then enter the LAN URL and pairing token shown in the terminal.'));const addr=el('input'),key=el('input');addr.placeholder='http://192.168.x.x:8081';addr.type='url';addr.setAttribute('aria-label','Master LAN URL');key.placeholder='Pairing token';key.type='password';key.setAttribute('aria-label','Pairing token');card.append(addr,key,button('Connect',()=>connectMaster(addr.value,key.value)));app.append(card);return}
  status.textContent=(world.simulation?'Simulation · ':'Groupo World · ')+world.devices.filter(d=>d.online).length+' bulbs online · Desktop Master';
  if(world.error)error.textContent=world.error;
- if(!force&&(dragging||pendingSliders.size))return;
+ if(!force&&(dragging||pendingSliders.size||pendingGyro||(role==='gyro'&&page==='Home'&&motionActive)))return;
  const sig=signature();if(!force&&sig===lastSignature)return;lastSignature=sig;
  title.textContent=page==='Home'?(role==='sliders'?'Four sliders':role==='gyro'?'Gyro sensor':'Groupo'):page;back.hidden=page==='Home';app.replaceChildren();
  const grid=el('div',undefined,'panels');app.append(grid);
@@ -68,7 +102,17 @@ function render(force){
      }grid.append(p)
    }
  }else if(page==='Home'&&role==='gyro'){
-   app.prepend(el('div','Gyro sensor role reserved. A physical IMU or phone motion source is not connected in this release.','notice'));
+   if(!motionActive&&!dragging&&!pendingGyro)gyroDraft=[...(myNode()?.angles||[0,0,0])];
+   for(let base=0;base<3;base+=2){const p=panel();p.classList.add('slider-panel');
+     for(let i=base;i<Math.min(3,base+2);i++){
+       const field=el('label',undefined,'slider-cell'),label=el('span',angleSpecs[i][0]),value=el('strong',gyroDraft[i].toFixed(1)+'°','slider-value'),r=el('input');
+       value.dataset.angle=i;r.dataset.angle=i;r.type='range';r.min=angleSpecs[i][1];r.max=angleSpecs[i][2];r.step='0.1';r.value=gyroDraft[i];r.disabled=motionActive;r.setAttribute('aria-label',angleSpecs[i][0]);
+       r.onpointerdown=()=>dragging=true;r.onpointerup=()=>dragging=false;r.onpointercancel=()=>dragging=false;r.oninput=()=>{dragging=true;const a=[...gyroDraft];a[i]=+r.value;queueGyro(a)};r.onchange=()=>{dragging=false};r.onblur=()=>dragging=false;
+       field.append(label,value,r);p.append(field)
+     }
+     if(base===2){const c=el('div',undefined,'slider-cell'),info=el('small',motionActive?'Waiting for orientation…':'Manual angles','muted');info.id='gyro-info';c.append(info,button(motionActive?'Use manual':'Use phone motion',()=>{if(motionActive){stopMotion();render(true)}else startMotion()}));p.append(c)}
+     grid.append(p)
+   }
  }else if(page==='Home'){
    for(let i=0;i<categories.length;i+=4){const p=panel();for(const [name,icon] of categories.slice(i,i+4)){const b=button('',()=>navigate(name),'tile');b.append(el('span',icon,'icon'),el('span',name));if(name==='Lights')b.append(el('small',world.devices.length+' discovered'));p.append(b)}grid.append(p)}
  }else if(page==='Lights'){
@@ -86,26 +130,26 @@ function render(force){
    const p2=panel(),c2=el('div',undefined,'controls');p2.append(c2);grid.append(p2);c2.append(el('strong','Rainbow chase'),button(world.chase?'Stop':'Start',()=>action('chase',!world.chase)),slider('Speed',world.speed,0,100,v=>action('speed',v)),button('Scan for lights',()=>action('scan')));
  }else if(page==='Settings'){
    const p=el('div',undefined,'input-node'),select=el('select');select.setAttribute('aria-label','Act as');for(const [key,caption] of roles){const opt=el('option',caption);opt.value=key;select.append(opt)}select.value=role;select.onchange=()=>changeRole(select.value);
-   const r=el('label','Act as','role-row');r.append(select);p.append(r,el('p','The desktop server remains the World Master. This browser can use a controller or sensor interface.'),button('Discover lights',()=>action('scan')));app.prepend(p);
+   const r=el('label','Act as','role-row');r.append(select);p.append(r,el('p','The desktop server remains the World Master. This browser can use a controller or sensor interface.'),button('Discover lights',()=>action('scan')));if(hosted)p.append(button('Disconnect Pages client',()=>{stopMotion();masterURL='';pairToken='';pendingGyro=null;pendingSliders.clear();world={devices:[],nodes:[],simulation:false,chase:false,speed:35};navigate('Home')}));app.prepend(p);
  }else if(page==='Inputs'){
-   const nodes=(world.nodes||[]).filter(n=>n.role==='sliders');
-   if(!nodes.length)app.prepend(el('div','No slider sensors. Open Groupo on a phone and choose Four-slider sensor in Settings.','notice'));
+   const nodes=(world.nodes||[]).filter(n=>n.role==='sliders'||n.role==='gyro');
+   if(!nodes.length)app.prepend(el('div','No sensors. Open Groupo on a second device and choose Four-slider sensor or Gyro sensor in Settings.','notice'));
    for(const n of nodes){
-     const card=el('section',undefined,'input-node');card.append(el('h3','Slider sensor '+n.number),el('small',n.online?'Online':'Offline','muted'));
-     for(let i=0;i<4;i++){
-       const row=el('div',undefined,'binding-row'),name=el('span','Slider '+(i+1)+' · '+n.values[i]),select=el('select');select.setAttribute('aria-label','Slider '+(i+1)+' assignment');
+     const card=el('section',undefined,'input-node');const gyro=n.role==='gyro';card.append(el('h3',(gyro?'Gyro sensor ':'Slider sensor ')+n.number),el('small',n.online?'Online':'Offline','muted'));
+     for(let i=0;i<(gyro?3:4);i++){
+       const label=gyro?angleSpecs[i][0]:'Slider '+(i+1);const row=el('div',undefined,'binding-row'),name=el('span',label+' · '+(gyro?n.angles[i]+'°':n.values[i])),select=el('select');select.setAttribute('aria-label',label+' assignment');
        for(const [key,caption] of [['','Unassigned'],['brightness','All lights brightness'],['speed','Rainbow chase speed']]){const opt=el('option',caption);opt.value=key;select.append(opt)}
-       select.value=n.bindings[i]||'';select.onfocus=()=>dragging=true;select.onblur=()=>dragging=false;select.onchange=()=>{dragging=false;send({kind:'binding',node:n.id,channel:i,value:select.value||null})};row.append(name,select);card.append(row)
+       select.value=(gyro?n.gyro_bindings[i]:n.bindings[i])||'';select.onfocus=()=>dragging=true;select.onblur=()=>dragging=false;select.onchange=()=>{dragging=false;send({kind:gyro?'gyro_binding':'binding',node:n.id,channel:i,value:select.value||null})};row.append(name,select);card.append(row)
      }app.prepend(card)
    }
  }else{
    const p=el('div',undefined,'notice');p.append(el('strong',page),el('p','Hardware interface reserved. No connected devices or simulated commands on this page.'));app.prepend(p)
  }
 }
-async function refresh(){if(!busy)try{const r=await fetch('/api/world',{cache:'no-store'});if(!r.ok)throw Error('Cannot reach Groupo Master');world=await r.json();render(false)}catch(e){status.textContent='Groupo Master disconnected';error.textContent=e.message}}
-render(true);register();refresh();setInterval(refresh,500);
-setInterval(()=>{if(!busy)register()},12000);
-setInterval(()=>{if(busy||!pendingSliders.size)return;const [channel,value]=pendingSliders.entries().next().value;pendingSliders.delete(channel);send({kind:'slider',node:nodeId,channel,value})},100);
+async function refresh(){if(connected()&&!busy)try{world=await api('/api/world');render(false)}catch(e){status.textContent='Groupo Master disconnected';error.textContent=e.message}}
+render(true);if(connected()){register();refresh()}setInterval(refresh,500);
+setInterval(()=>{if(connected()&&!busy)register()},12000);
+setInterval(()=>{if(!connected()||busy)return;if(pendingGyro){const angles=pendingGyro;pendingGyro=null;send({kind:'gyro',node:nodeId,angles});return}if(!pendingSliders.size)return;const [channel,value]=pendingSliders.entries().next().value;pendingSliders.delete(channel);send({kind:'slider',node:nodeId,channel,value})},100);
 </script>
 </body>
 </html>
