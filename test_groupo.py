@@ -1,4 +1,5 @@
-import json, threading, unittest, urllib.request, urllib.error
+import json, threading, unittest, urllib.request, urllib.error, tempfile, time
+from pathlib import Path
 import groupo
 
 class Integration(unittest.TestCase):
@@ -84,13 +85,45 @@ class Integration(unittest.TestCase):
         self.assertEqual(e.exception.code,403)
         with req(token=groupo.TOKEN) as r:
             self.assertEqual(r.headers['Access-Control-Allow-Origin'],origin)
-            data=json.load(r);self.assertEqual(data['version'],'0.4');self.assertTrue(data['pages_enabled'])
+            data=json.load(r);self.assertEqual(data['version'],'0.5');self.assertTrue(data['pages_enabled'])
         with req('/api/action','POST',groupo.TOKEN,body={'kind':'register','node':'pages-phone','role':'gyro'}) as r:
             self.assertEqual(json.load(r)['nodes'][0]['role'],'gyro')
         with self.assertRaises(urllib.error.HTTPError) as e:req(token=groupo.TOKEN,site='https://evil.example')
         self.assertEqual(e.exception.code,403)
         with self.assertRaises(urllib.error.HTTPError) as e:req('/',token=groupo.TOKEN)
         self.assertEqual(e.exception.code,403)
+    def test_stable_bulb_numbers(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)/"bulbs.json"
+            registry=groupo.BulbRegistry(path)
+            self.assertEqual([registry.number_for(i) for i in ("a","b","c")],[1,2,3])
+            again=groupo.BulbRegistry(path)
+            self.assertEqual([again.number_for(i) for i in ("c","a","b","d")],[3,1,2,4])
+            self.assertEqual(json.loads(path.read_text())["numbers"],{"a":1,"b":2,"c":3,"d":4})
+    def test_police_lights(self):
+        self.assertEqual(groupo.police_timing(0),("fast",0.35))
+        self.assertEqual(groupo.police_timing(4),("slow",0.85))
+        self.assertEqual(groupo.police_timing(8),("fast",0.35))
+        self.assertEqual([groupo.police_colour(n,0) for n in range(1,5)],["#ff0000","#0000ff","#ff0000","#0000ff"])
+        self.assertEqual([groupo.police_colour(n,1) for n in range(1,5)],["#0000ff","#ff0000","#0000ff","#ff0000"])
+        self.action({'kind':'chase','value':True})
+        result=self.action({'kind':'police','value':True})
+        self.assertTrue(result['police']);self.assertFalse(result['chase'])
+        self.assertTrue(all(d['on'] for d in result['devices']))
+        deadlines=time.monotonic()+1
+        observed=set()
+        while time.monotonic()<deadlines and len(observed)<2:
+            world=self.world.snapshot()
+            c=tuple(d['color'] for d in world['devices'])
+            if c in (tuple(groupo.police_colour(n,phase) for n in range(1,9)) for phase in (0,1)):observed.add(c)
+            time.sleep(.02)
+        self.assertEqual(len(observed),2)
+        result=self.action({'kind':'on','value':False,'id':'sim-3'})
+        self.assertFalse(result['police']);self.assertFalse(result['devices'][2]['on'])
+        self.action({'kind':'police','value':True})
+        result=self.action({'kind':'chase','value':True})
+        self.assertTrue(result['chase']);self.assertFalse(result['police'])
+        self.action({'kind':'chase','value':False})
     def test_invalid_actions(self):
         with self.assertRaises(urllib.error.HTTPError) as e:self.action({'kind':'brightness','id':'all','value':200})
         self.assertEqual(e.exception.code,400)

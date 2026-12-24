@@ -1,4 +1,4 @@
-"""Groupo 0.4: desktop Master, Govee lights, sliders and orientation sensors."""
+"""Groupo 0.5: desktop Master, Govee lights, sliders and orientation sensors."""
 import argparse
 import colorsys
 import http.server
@@ -18,6 +18,47 @@ ROOT = Path(__file__).resolve().parent
 TOKEN = secrets.token_urlsafe(24)
 PAGES_ORIGIN = "https://jthco.github.io"
 ANGLE_RANGES = ((0,360),(-180,180),(-90,90))
+DEFAULT_REGISTRY = Path.home() / ".groupo" / "bulbs.json"
+
+class BulbRegistry:
+    """Remember bulb identities and stable numbers, not transient network state."""
+    def __init__(self, path=None):
+        self.path = Path(path) if path else None
+        self.numbers = {}
+        self.error = ""
+        if self.path:
+            try:
+                data = json.loads(self.path.read_text(encoding="utf-8"))
+                numbers = data["numbers"]
+                if not isinstance(numbers,dict) or any(not isinstance(k,str) or type(v) is not int or v<1 for k,v in numbers.items()) or len(set(numbers.values()))!=len(numbers):
+                    raise ValueError("Invalid bulb numbers")
+                self.numbers = numbers
+            except FileNotFoundError:
+                pass
+            except (OSError,ValueError,KeyError,TypeError) as e:
+                self.error = f"Bulb registry not loaded: {e}"
+                # Do not overwrite a possibly recoverable corrupt registry.
+                self.path = None
+
+    def number_for(self, ident):
+        if ident not in self.numbers:
+            self.numbers[ident] = max(self.numbers.values(), default=0)+1
+            if self.path:
+                try:
+                    self.path.parent.mkdir(parents=True,exist_ok=True)
+                    tmp=self.path.with_suffix(self.path.suffix+".tmp")
+                    tmp.write_text(json.dumps({"numbers":self.numbers}, indent=2), encoding="utf-8")
+                    tmp.replace(self.path)
+                except OSError as e:
+                    self.error=f"Could not save bulb registry: {e}"
+        return self.numbers[ident]
+
+def police_timing(elapsed):
+    # Alternate four-second fast and slow sections; one colour swap per frame.
+    return ("fast",0.35) if int(max(0,elapsed)//4)%2==0 else ("slow",0.85)
+
+def police_colour(number,phase):
+    return "#ff0000" if (number+phase)%2 else "#0000ff"
 
 def packet(cmd, data):
     return json.dumps({"msg": {"cmd": cmd, "data": data}}, separators=(",", ":")).encode()
@@ -31,22 +72,27 @@ def lan_ip():
             return "127.0.0.1"
 
 class World:
-    def __init__(self, interface=None, simulate=False):
+    def __init__(self, interface=None, simulate=False, registry_path=None):
         self.lock = threading.RLock()
         self.devices = {}
         self.nodes = {}
+        self.registry = BulbRegistry(None if simulate else registry_path)
         self.interface = interface
         self.simulate = simulate
         self.running = True
         self.chase = False
+        self.police = False
+        self.police_started = 0.0
+        self.police_phase = 0
+        self.police_next = 0.0
         self.speed = 35
         self.phase = 0
         self.sock = None
         self.last_scan = 0
-        self.error = ""
+        self.error = self.registry.error
         if simulate:
             for i in range(1, 9):
-                self.devices[f"sim-{i}"] = {"id":f"sim-{i}","number":i,"model":"H6008 demo","ip":None,"on":False,"brightness":60,"color":"#ffc080","seen":time.time(),"status_seen":time.time(),"pending":False}
+                self.devices[f"sim-{i}"] = {"id":f"sim-{i}","number":self.registry.number_for(f"sim-{i}"),"model":"H6008 demo","ip":None,"on":False,"brightness":60,"color":"#ffc080","seen":time.time(),"status_seen":time.time(),"pending":False}
         else:
             self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
             try:
@@ -94,8 +140,9 @@ class World:
                 if not isinstance(ident,str) or not ident:return
                 old=self.devices.get(ident)
                 if old is None:
-                    old={"id":ident,"number":len(self.devices)+1,"on":None,"brightness":None,"color":None,"pending":False,"status_seen":None}
+                    old={"id":ident,"number":self.registry.number_for(ident),"on":None,"brightness":None,"color":None,"pending":False,"status_seen":None}
                     self.devices[ident]=old
+                    if self.registry.error:self.error=self.registry.error
                 old.update(ip=ip,model=str(data.get("sku","Govee")),seen=time.time())
                 self.send(ip,"devStatus",{})
             elif cmd=="devStatus":
@@ -112,7 +159,7 @@ class World:
 
     def snapshot(self):
         with self.lock:
-            return {"version":"0.4","role":"master","simulation":self.simulate,"chase":self.chase,"speed":self.speed,"error":self.error,
+            return {"version":"0.5","role":"master","simulation":self.simulate,"chase":self.chase,"police":self.police,"police_tempo":police_timing(time.monotonic()-self.police_started)[0] if self.police else None,"speed":self.speed,"error":self.error,
                     "devices":[dict(d,online=self.simulate or time.time()-d["seen"]<90) for d in sorted(self.devices.values(),key=lambda x:x["number"])],
                     "nodes":[dict(n,values=list(n["values"]),bindings=list(n["bindings"]),angles=list(n["angles"]),gyro_bindings=list(n["gyro_bindings"]),online=time.time()-n["seen"]<35) for n in self.nodes.values()]}
 
@@ -181,6 +228,18 @@ class World:
                 if type(value) is not bool:raise ValueError("Invalid chase state")
                 self.chase=value
                 if value:
+                    self.police=False
+                    for d in self.devices.values():self.apply(d,"on",True)
+                return
+            if kind=="police":
+                value=action.get("value")
+                if type(value) is not bool:raise ValueError("Invalid police lights state")
+                self.police=value
+                if value:
+                    self.chase=False
+                    self.police_started=time.monotonic()
+                    self.police_next=0
+                    self.police_phase=0
                     for d in self.devices.values():self.apply(d,"on",True)
                 return
             ident=action.get("id")
@@ -195,7 +254,8 @@ class World:
                 try:int(value[1:],16)
                 except ValueError:raise ValueError("Invalid colour") from None
             if kind not in ("on","brightness","color"):raise ValueError("Unsupported command")
-            if kind=="color" or (kind=="on" and not value):self.chase=False
+            if kind=="color" or (kind=="on" and not value):
+                self.chase=False;self.police=False
             for d in targets:self.apply(d,kind,value)
 
     def apply(self,d,kind,value):
@@ -228,6 +288,13 @@ class World:
                             self.apply(d,"color","#%02x%02x%02x"%(round(r*255),round(g*255),round(b*255)))
                         self.phase=(self.phase+15)%360
                         next_frame=now+(.9-.008*self.speed)
+                    mono=time.monotonic()
+                    if self.police and mono>=self.police_next:
+                        _,interval=police_timing(mono-self.police_started)
+                        for d in self.devices.values():
+                            self.apply(d,"color",police_colour(d["number"],self.police_phase))
+                        self.police_phase=1-self.police_phase
+                        self.police_next=mono+interval
                 time.sleep(.05)
             except OSError as e:
                 self.error=str(e);time.sleep(1)
@@ -293,16 +360,17 @@ def main():
     parser.add_argument("--bind",default="0.0.0.0",help="HTTP bind address; use 127.0.0.1 for desktop only")
     parser.add_argument("--port",type=int,default=8081)
     parser.add_argument("--interface",help="Optional IPv4 address of the LAN adapter")
+    parser.add_argument("--registry",type=Path,default=DEFAULT_REGISTRY,help="Local bulb identity and numbering file")
     parser.add_argument("--allow-pages",action="store_true",help="Permit paired HTTPS client from jthco.github.io on this trusted LAN")
     args=parser.parse_args()
     if args.interface:ipaddress.IPv4Address(args.interface)
-    try:world=World(args.interface,args.simulate)
+    try:world=World(args.interface,args.simulate,args.registry)
     except OSError as e:raise SystemExit(f"Cannot open Govee UDP port 4002: {e}\nClose other LAN controllers and retry.")
     try:
         server=http.server.ThreadingHTTPServer((args.bind,args.port),Handler)
         server.world=world
         server.allow_pages=args.allow_pages
-        print(f"Groupo 0.4 — {'SIMULATION' if args.simulate else 'LAN CONTROL'}",flush=True)
+        print(f"Groupo 0.5 — {'SIMULATION' if args.simulate else 'LAN CONTROL'}",flush=True)
         print(f"Desktop: http://localhost:{args.port}",flush=True)
         if args.bind!="127.0.0.1":print(f"Phone: http://{args.interface or lan_ip()}:{args.port} (trusted LAN only)",flush=True)
         if args.allow_pages:

@@ -1,4 +1,4 @@
-# Groupo 0.4 — Desktop Master, sliders & gyro inputs
+# Groupo 0.5 — Desktop Master, sliders & gyro inputs
 
 First milestone: discover and control real Govee LAN bulbs, expose the same responsive browser UI to desktop and phone, and use the desktop as the temporary Master.
 
@@ -62,3 +62,10 @@ Publish main branch / (root) in repository Settings > Pages. The root index.html
 The header shows the UI version, and the status line shows both the UI and Master versions. They can differ temporarily when GitHub Pages updates before the local Master. Settings also reports whether Pages access is enabled (with v0.4 Master or later). The v0.4 UI remains compatible with v0.3 Master.
 
 Any controller can request discovery through Lights > Scan for lights or Settings > Discover lights. The desktop remains the Master; there is no need to change roles. The Master rescans every 30 seconds.
+
+## Groupo 0.5
+- The Master remembers discovered Govee device IDs and stable bulb numbers in `~/.groupo/bulbs.json` (the Windows user's home folder). This private local file is not uploaded and survives replacing the application directory. Override with `--registry PATH` if needed. Live IP addresses and light state are rediscovered; the first run of 0.5 establishes the numbering.
+- On Lights, select a bulb with the upper part of its tile and toggle it independently with the ON/OFF button below. The hue slider sends live colour commands while dragging, coalesced to avoid excessive traffic.
+- Custom replaces the reserved Sensors page. Run Police Lights alternates red and blue across odd and even numbered bulbs, alternating four-second fast and slow sections. Stop leaves the last colour. Rainbow chase and police lights are mutually exclusive; manual colour changes or switching any bulb off stop the effect. Avoid flashing effects when anyone present is sensitive to them.
+- In-app Back and the phone/browser Back button return to the previous page rather than leaving Groupo from a subpage.
+- Pages UI 0.5 can still control lights via Master 0.4, but Police Lights requires Master 0.5.
